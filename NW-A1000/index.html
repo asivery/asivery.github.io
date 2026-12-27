@@ -19,7 +19,7 @@
             <p>Please select the <b>NW_A1000.UPG</b> or <b>NW_A1200.UPG</b> file to patch</p>
             <input type="file" id="source" class="center">
             <div class="flash-mod-section">
-                <label id="flash-mod-label">Flash mod: <input type="checkbox" id="flashmod"></label>
+                <label id="flash-mod-label"><span>Flash mod:</span> <input type="checkbox" id="flashmod"></label>
                 <label id="drive-size-section">Drive size:
                     <select id="drive-size-select">
                         <option value="NOCHANGE">5.6GiB (original)</option>
@@ -51,6 +51,7 @@
             const driveSizeSection = document.getElementById('drive-size-section');
             const fileSource = document.getElementById('source');
             const flashModeCheckBox = document.getElementById('flashmod');
+            const flashModeCheckBoxLabel = document.querySelector('#flash-mod-label > span');
 
             driveSizeComboBox.onchange = () => {
                 const lb = document.getElementById('user-data-sector-count-label');
@@ -108,8 +109,10 @@
 
                 if(Object.keys(window.FLASHPATCH).includes(checksum.toString())) {
                     flashModeCheckBox.disabled = false;
+                    flashModeCheckBoxLabel.innerText = "Flash mod:";
                 } else {
                     flashModeCheckBox.disabled = true;
+                    flashModeCheckBoxLabel.innerText = "Flash mod (not supported):";
                 }
                 flashModeCheckBox.checked = false;
                 flashModeCheckBox.onchange();
