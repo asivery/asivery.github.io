@@ -18,6 +18,21 @@
             </p>
             <p>Please select the <b>NW_A1000.UPG</b> or <b>NW_A1200.UPG (UNTESTED!)</b> file to patch</p>
             <input type="file" id="source" class="center">
+            <div class="flash-mod-section">
+                <label id="flash-mod-label">Flash mod: <input type="checkbox" id="flashmod"></label>
+                <label id="drive-size-section">Drive size:
+                    <select id="drive-size-select">
+                        <option value="NOCHANGE">5.6GiB (original)</option>
+                        <option value="0x00de8f9c">8GiB</option>
+                        <option value="0x01c51f38">16GiB</option>
+                        <option value="0x03aa3e70">32GiB</option>
+                        <option value="0x07647ce0">64GiB</option>
+                        <option value="MANUAL">Manual</option>
+                    </select>
+                </label>
+                <label id="user-data-sector-count-label" for="user-data-sector-count">Sectors allocated for FATFS:</label>
+                <input id="user-data-sector-count" value="0x07647ce0">
+            </div>
             <a class="join-now disable" id="dl">&gt;&gt; DOWNLOAD! &lt;&lt;</a>
         </div>
         <div id="buttons-bottom">
@@ -31,40 +46,149 @@
             </a>
         </div>
         <script>
-            const patchLines = window.PATCH.trim().split("\n");
-            document.getElementById('source').onchange = async (e) => {
+            const driveSizeComboBox = document.getElementById('drive-size-select');
+            const driveSizeManual = document.getElementById('user-data-sector-count');
+            const driveSizeSection = document.getElementById('drive-size-section');
+            const fileSource = document.getElementById('source');
+            const flashModeCheckBox = document.getElementById('flashmod');
+
+            driveSizeComboBox.onchange = () => {
+                const lb = document.getElementById('user-data-sector-count-label');
+                if(driveSizeComboBox.value === 'MANUAL') {
+                    driveSizeManual.classList.remove('hidden');
+                    lb.classList.remove('hidden');
+                } else {
+                    driveSizeManual.classList.add('hidden');
+                    lb.classList.add('hidden');
+                }
+            }
+            flashModeCheckBox.onchange = () => {
+                driveSizeComboBox.value = 'NOCHANGE';
+                driveSizeComboBox.onchange();
+
+                if(flashModeCheckBox.checked) {
+                    window.alert(
+                        "WARNING: Setting an incorrect drive size will break the upgrade mechanism.\nMake sure the value is correct."
+                    )
+                    driveSizeSection.classList.remove('hidden');
+                } else {
+                    driveSizeSection.classList.add('hidden');
+                }
+            };
+            function applyPatchTo(contents, text) {
+                for(let line of text.split('\n')) {
+                    line = line.trim();
+                    if(line.startsWith('>')) {
+                        if(line !== `>${CRC32.buf(contents, 0xFFFFFFFF) >>> 0}`) {
+                            throw new Error("CRC mismatch!");
+                        }
+                    } else {
+                        const [sOffset, sValue] = line.split("|");
+                        const offset = parseInt(sOffset, 16);
+                        const value = parseInt(sValue, 16);
+                        contents[offset] = value;
+                    }
+                }
+            }
+
+            fileSource.onchange = async (e) => {
                 const file = e.target.files[0];
                 const contents = new Uint8Array(await file.arrayBuffer());
                 const checksum = CRC32.buf(contents, 0xFFFFFFFF) >>> 0;
                 console.log(`File checksum is ${checksum}`);
-                let i = 0;
-                while(i < patchLines.length && !patchLines[i].startsWith(`>${checksum}`)) {
-                    ++i;
-                }
-                if(i === patchLines.length) {
+                if(!Object.keys(window.PATCH).includes(checksum.toString())) {
                     window.alert("Incorrect file provided!");
                     e.target.value = '';
                     return;
                 }
-                ++i;
-                while(i < patchLines.length && !patchLines[i].startsWith('<')) {
-                    const [sOffset, sValue] = patchLines[i++].split("|");
-                    const offset = parseInt(sOffset, 16);
-                    const value = parseInt(sValue, 16);
-                    contents[offset] = value;
+                const a = document.getElementById('dl');
+                a.classList.remove('disable');
+                a.onclick = performDownload;
+                a.href = "#";
+
+                if(Object.keys(window.FLASHPATCH).includes(checksum.toString())) {
+                    flashModeCheckBox.disabled = false;
+                } else {
+                    flashModeCheckBox.disabled = true;
                 }
-                const checksumAfter = CRC32.buf(contents, 0xFFFFFFFF) >>> 0;
-                if(patchLines[i] != `<${checksumAfter}`) {
-                    window.alert("Patching failed!");
-                    e.target.value = '';
+                flashModeCheckBox.checked = false;
+                flashModeCheckBox.onchange();
+            }
+
+            async function performDownload(evt) {
+                const file = fileSource.files[0];
+                const contents = new Uint8Array(await file.arrayBuffer());
+                const checksum = CRC32.buf(contents, 0xFFFFFFFF) >>> 0;
+
+                if(!evt.ctrlKey) {
+                    try {
+                        applyPatchTo(contents, window.PATCH[checksum]);
+                    } catch(ex) {
+                        console.log(ex);
+                        window.alert("OLED Patching failed!");
+                        e.target.value = '';
+                        return;
+                    }
+                } else {
+                    window.alert("OLED patch omitted.");
+                }
+
+                // FLASHMOD Patching:
+                try {
+                    if(flashModeCheckBox.checked) {
+                        console.log("Patching firmware for FLASH storage");
+                        const flashPatchRoot = window.FLASHPATCH[checksum];
+                        applyPatchTo(contents, flashPatchRoot.base);
+
+                        const driveSizeValue = driveSizeComboBox.value;
+                        let driveSizeSectorCount;
+                        if(driveSizeValue === 'NOCHANGE') {
+                            driveSizeSectorCount = flashPatchRoot.originalSectorCount;
+                        } else if(driveSizeValue === 'MANUAL') {
+                            driveSizeSectorCount = parseInt(driveSizeManual.value);
+                        } else {
+                            driveSizeSectorCount = parseInt(driveSizeValue);
+                        }
+
+                        if(isNaN(driveSizeSectorCount)) {
+                            window.alert("Invalid drive sector count provided!");
+                            return;
+                        }
+
+                        const dataView = new DataView(contents.buffer);
+                        for(const section of flashPatchRoot.addresses) {
+                            let value = dataView.getUint32(section.addr, false);
+                            value ^= flashPatchRoot.originalSectorCount + section.offset;
+                            value ^= driveSizeSectorCount + section.offset;
+                            dataView.setUint32(section.addr, value, false);
+                        }
+
+                        dataView.setUint32(contents.byteLength - 4, CRC32.buf(contents.subarray(0, -4), 0) ^ 0xFFFFFFFF, false);
+                        console.log("FLASHMOD done.");
+                    }
+                } catch(ex) {
+                    console.log(ex);
+                    window.alert("FLASHMOD Patching failed!");
                     return;
                 }
+
+
                 const dataURL = URL.createObjectURL(new Blob([contents], { type: 'application/octet-stream' }));
-                const a = document.getElementById('dl');
+                const a = document.createElement('a');
+                document.body.appendChild(a);
                 a.href = dataURL;
                 a.download = file.name;
-                a.classList.remove('disable');
+                a.click();
+                document.body.removeChild(a);
             }
+
+
+            driveSizeComboBox.value = 'NOCHANGE';
+            driveSizeComboBox.onchange();
+            flashModeCheckBox.checked = false;
+            flashModeCheckBox.disabled = true;
+            flashModeCheckBox.onchange();
+            fileSource.value = '';
         </script>
     </body>
 </html>
